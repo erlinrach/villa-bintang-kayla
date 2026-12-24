@@ -12,7 +12,7 @@ const token=async()=>{if(!sesi)throw galat('keluar');if(Date.now()<sesi.x-60000)
  await segar;return sesi.a};
 const api=async(p,{m='GET',b,h={},masuk=true}={})=>{const hd={apikey:K,...h};if(masuk)hd.Authorization='Bearer '+await token();if(b!==undefined)hd['Content-Type']='application/json';
  const r=await fetch(`${U}/rest/v1/${p}`,{method:m,headers:hd,body:b===undefined?undefined:JSON.stringify(b),cache:'no-store'});
- if(!r.ok){const c=(await r.json().catch(()=>null))?.code;throw galat(r.status===409||c==='23P01'||c==='23505'?'bentrok':r.status===401?'keluar':r.status===403?'not_granted':'gagal')}
+ if(!r.ok){const c=(await r.json().catch(()=>null))?.code;throw galat(r.status===409||c==='23P01'||c==='23505'?'bentrok':r.status===401?'keluar':r.status===403?'not_granted':r.status===404?'belumada':'gagal')}
  return r.status===204||r.headers.get('content-length')==='0'?null:r.json().catch(()=>null)};
 const semua=async(p,o)=>{let L=[];for(let n=0;;n+=1000){const x=await api(`${p}&limit=1000&offset=${n}`,o);L=L.concat(x);if(x.length<1000)return L}};
 
@@ -30,9 +30,10 @@ const artifact={async simpan(baru,lama){const A=new Set(baru.map(kunci)),B=new S
  catch(e){if(e.code==='bentrok')await muat();throw e}}};
 let dengar=[],catatan=[];
 const kabari=()=>dengar.forEach(f=>f({docs:catatan.map(({id,...d})=>({id,data:()=>d})),metadata:{fromCache:false}}));
-const ambil=async()=>{catatan=await semua('catatan?select=id,nama,hp,bayar,catatan&order=id.asc');kabari()};
-const db={collection:()=>({onSnapshot(ok,gagal){dengar.push(ok);ambil().catch(gagal)}}),
- doc:p=>{const id=p.split('/').pop();return{async set(d){const n={id,nama:d.nama||'',hp:d.hp||'',bayar:d.bayar||'cek',catatan:d.catatan||''};await api('catatan?on_conflict=id',{m:'POST',b:n,h:{Prefer:'resolution=merge-duplicates'}});catatan=[...catatan.filter(x=>x.id!==id),n];kabari()},
+// sumber order boleh belum ada di database; bagian itu lalu tidak tampil
+const ambil=async()=>{const s=await semua('sumber_order?select=id,nama,potongan,profit,bayar&order=urut.asc').catch(e=>{if(e.code==='belumada')return[];throw e}),c=await semua(`catatan?select=id,nama,hp,bayar,catatan${s.length?',sumber':''}&order=id.asc`);db.sumber=s;catatan=c;kabari()};
+const db={sumber:[],collection:()=>({onSnapshot(ok,gagal){dengar.push(ok);ambil().catch(gagal)}}),
+ doc:p=>{const id=p.split('/').pop();return{async set(d){const n={id,nama:d.nama||'',hp:d.hp||'',bayar:d.bayar||'cek',catatan:d.catatan||'',...(db.sumber.length?{sumber:d.sumber||null}:{})};await api('catatan?on_conflict=id',{m:'POST',b:n,h:{Prefer:'resolution=merge-duplicates'}});catatan=[...catatan.filter(x=>x.id!==id),n];kabari()},
   async delete(){await api('catatan?id=eq.'+encodeURIComponent(id),{m:'DELETE'});catatan=catatan.filter(x=>x.id!==id);kabari()}}}};
 const user={async canEdit(){if(!siap||!sesi)return false;let y;try{y=await api('rpc/adalah_admin',{m:'POST',b:{}})}catch(e){pesanLogin=e.code==='keluar'?'Sesi login habis. Masuk lagi ya.':'Database belum bisa dihubungi. Coba lagi sebentar lagi.';throw e}if(y!==true)pesanLogin='Akun ini belum terdaftar sebagai admin.';return y===true}};
 let pesanLogin='';
