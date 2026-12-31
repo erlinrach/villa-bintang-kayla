@@ -31,13 +31,30 @@ const artifact={async simpan(baru,lama){const A=new Set(baru.map(kunci)),B=new S
 let dengar=[],catatan=[];
 const kabari=()=>dengar.forEach(f=>f({docs:catatan.map(({id,...d})=>({id,data:()=>d})),metadata:{fromCache:false}}));
 // sumber order boleh belum ada di database; bagian itu lalu tidak tampil
-const ambil=async()=>{const s=await semua('sumber_order?select=id,nama,potongan,profit,bayar&order=urut.asc').catch(e=>{if(e.code==='belumada')return[];throw e}),c=await semua(`catatan?select=id,nama,hp,bayar,catatan${s.length?',sumber':''}&order=id.asc`);db.sumber=s;catatan=c;kabari()};
-const db={sumber:[],collection:()=>({onSnapshot(ok,gagal){dengar.push(ok);ambil().catch(gagal)}}),
- doc:p=>{const id=p.split('/').pop();return{async set(d){const n={id,nama:d.nama||'',hp:d.hp||'',bayar:d.bayar||'cek',catatan:d.catatan||'',...(db.sumber.length?{sumber:d.sumber||null}:{})};await api('catatan?on_conflict=id',{m:'POST',b:n,h:{Prefer:'resolution=merge-duplicates'}});catatan=[...catatan.filter(x=>x.id!==id),n];kabari()},
+const ambil=async()=>{const h=await semua('harga_vila?select=versi,vila,sewa,nett&order=versi.asc').catch(e=>{if(e.code==='belumada')return[];throw e}),s=h.length?await semua('sumber_order?select=id,nama,bayar,margin&order=urut.asc'):[],c=await semua(`catatan?select=id,nama,hp,bayar,catatan${s.length?',sumber,versi':''}&order=id.asc`);db.harga=h;db.sumber=s;catatan=c;kabari()};
+const db={harga:[],sumber:[],collection:()=>({onSnapshot(ok,gagal){dengar.push(ok);ambil().catch(gagal)}}),
+ doc:p=>{const id=p.split('/').pop();return{async set(d){const n={id,nama:d.nama||'',hp:d.hp||'',bayar:d.bayar||'cek',catatan:d.catatan||'',...(db.sumber.length?{sumber:d.sumber||null,...(d.versi?{versi:d.versi}:{})}:{})};const y=await api('catatan?on_conflict=id',{m:'POST',b:n,h:{Prefer:'resolution=merge-duplicates,return=representation'}});catatan=[...catatan.filter(x=>x.id!==id),y?.[0]||n];kabari()},
   async delete(){await api('catatan?id=eq.'+encodeURIComponent(id),{m:'DELETE'});catatan=catatan.filter(x=>x.id!==id);kabari()}}}};
+// isi website yang diedit dari admin; skrip utama menunggu ini paling lama 3 detik, lalu memakai simpanan terakhir
+const IK='vb-isi';let adaKonten=false;
+const ambilIsi=siap?semua('konten?select=kunci,isi&order=kunci.asc',{masuk:false}).then(L=>{adaKonten=true;const o=Object.fromEntries(L.map(x=>[x.kunci,x.isi]));try{localStorage.setItem(IK,JSON.stringify(o))}catch{}return o}):Promise.resolve({});
+const lama=()=>{try{return JSON.parse(localStorage.getItem(IK))||{}}catch{return{}}};
+window.KONTEN=Promise.race([ambilIsi.catch(lama),new Promise(r=>setTimeout(()=>r(lama()),3000))]);
+if(location.hash.length>1)H.classList.add('mm');addEventListener('vb-siap',()=>H.classList.remove('mm'));
+const kontenAdmin={simpan:(kunci,isi)=>api('konten?on_conflict=kunci',{m:'POST',b:{kunci,isi,diubah:new Date().toISOString()},h:{Prefer:'resolution=merge-duplicates'}}),
+ async harga(p){await api('rpc/ubah_harga',{m:'POST',b:{p}});await ambil().catch(()=>{})}};
+// foto galeri tambahan: daftarnya dibaca semua pengunjung, tambah dan hapus hanya admin
+let foto=[],adaFoto=false;
+const kabarFoto=()=>dispatchEvent(new CustomEvent('vb-foto',{detail:foto.map(x=>({...x,url:`${U}/storage/v1/object/public/galeri/${x.file}`}))}));
+const muatFoto=async()=>{if(!siap)return;try{foto=await semua('foto?select=id,vila,bagian,ket,file&order=dibuat.desc',{masuk:false});adaFoto=true;kabarFoto()}catch{}};
+const simpanan=async(p,m,h,body)=>{const r=await fetch(`${U}/storage/v1/object/galeri${p}`,{method:m,headers:{apikey:K,Authorization:'Bearer '+await token(),...h},body});if(!r.ok)throw galat(r.status===401?'keluar':'gagal')};
+const buang=f=>simpanan('','DELETE',{'Content-Type':'application/json'},JSON.stringify({prefixes:[f]}));
+const fotoAdmin={async tambah({vila,bagian,ket,blob}){const id=crypto.randomUUID(),n={id,vila,bagian,ket,file:`${vila}/${id}.jpg`};await simpanan('/'+n.file,'POST',{'Content-Type':'image/jpeg','cache-control':'max-age=31536000'},blob);
+  try{await api('foto',{m:'POST',b:n})}catch(e){buang(n.file).catch(()=>{});throw e}foto=[n,...foto];kabarFoto()},
+ async hapus(id){const x=foto.find(y=>y.id===id);if(!x)return;await api('foto?id=eq.'+id,{m:'DELETE'});foto=foto.filter(y=>y!==x);kabarFoto();buang(x.file).catch(()=>{})}};
 const user={async canEdit(){if(!siap||!sesi)return false;let y;try{y=await api('rpc/adalah_admin',{m:'POST',b:{}})}catch(e){pesanLogin=e.code==='keluar'?'Sesi login habis. Masuk lagi ya.':'Database belum bisa dihubungi. Coba lagi sebentar lagi.';throw e}if(y!==true)pesanLogin='Akun ini belum terdaftar sebagai admin.';return y===true}};
 let pesanLogin='';
-window.claude={use:async n=>{const x={user,artifact,db}[n];if(!x)throw galat('capability_disabled');return x}};
+window.claude={use:async n=>{if(n==='foto'){if(!adaFoto)await muatFoto();if(!adaFoto)throw galat('belumada');return fotoAdmin}if(n==='konten'){await ambilIsi.catch(()=>{});if(!adaKonten)throw galat('belumada');return kontenAdmin}const x={user,artifact,db}[n];if(!x)throw galat('capability_disabled');return x}};
 
 // halaman login admin
 const pasang=()=>{const L=$('lock');
@@ -57,8 +74,8 @@ const pasang=()=>{const L=$('lock');
  status('muat','Memuat jadwal…')};
 pasang();
 // dijalankan setelah skrip utama siap; lalu disegarkan tiap halaman dibuka lagi
-const segarkan=()=>{muat();if(dengar.length)ambil().catch(()=>{})};
-addEventListener('DOMContentLoaded',muat);
+const segarkan=()=>{muat();muatFoto();if(dengar.length)ambil().catch(()=>{})};
+addEventListener('vb-siap',()=>{muat();muatFoto()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!document.querySelector('dialog[open]'))segarkan()});
 setInterval(()=>{if(!document.hidden&&!document.querySelector('dialog[open]')&&!document.activeElement?.matches?.('input,select,textarea'))segarkan()},120000);
 })();
